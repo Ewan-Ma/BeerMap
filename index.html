@@ -805,7 +805,7 @@ if(window.lucide) lucide.createIcons();
 </style>
 <script>
 /* ---------- Config patch ---------- */
-const APP_VERSION = '2026-12-03-2';            // ← change cette valeur à CHAQUE mise à jour du fichier
+const APP_VERSION = '2026-12-03-3';            // ← change cette valeur à CHAQUE mise à jour du fichier
 const ADMIN_EMAIL = 'ewan.maurel@gmail.com';
 const FACES = ['😇','🙂','🤪','🥴','💀'];
 const isAdmin = () => (S.user?.email || '').toLowerCase() === ADMIN_EMAIL;
@@ -909,7 +909,7 @@ openDrop = function(){
   const hid = hiddenSet();
   document.querySelectorAll('#pl option').forEach(o => hid.has(o.value) && o.remove());
   $('d-place').parentElement.querySelectorAll('.flex-wrap button').forEach(b => hid.has(b.textContent) && b.remove());
-  $('d-desc').parentElement.insertAdjacentHTML('afterend',`<div class="card space-y-2"><label class="flex items-center gap-2 font-semibold"><input id="cs-on" type="checkbox" onchange="$('cs-box').classList.toggle('hidden',!this.checked)"> ⚡ Cul sec</label><div id="cs-box" class="hidden flex items-center gap-2"><button type="button" id="cs-btn" class="chip" onclick="csToggle()">▶️ Start</button><input id="cs-s" type="number" step="0.1" min="0" class="inp" placeholder="secondes"></div></div>`);
+  $('d-desc').parentElement.insertAdjacentHTML('afterend',`<div class="card space-y-2"><label class="flex items-center gap-2 font-semibold"><input id="cs-on" type="checkbox" onchange="$('cs-box').classList.toggle('hidden',!this.checked)"> ⚡ Cul sec</label><div id="cs-box" class="hidden flex items-center gap-2"><button type="button" id="cs-btn" class="chip" onclick="csToggle()">▶️ Start</button><input id="cs-s" type="number" step="0.1" min="0" class="inp" placeholder="secondes"></div><label class="flex items-center gap-2 font-semibold"><input id="vo-on" type="checkbox"> 🤮 A fait vomir</label></div>`);
 };
 function csToggle(){
   const b = $('cs-btn');
@@ -924,13 +924,15 @@ submitDrop = async function(){
     if(file){ const blob = await compress(file), path = `${S.user.id}/${Date.now()}.jpg`; const up = await sb.storage.from('beer-photos').upload(path,blob,{contentType:'image/jpeg'}); if(up.error) throw up.error; photo_url = sb.storage.from('beer-photos').getPublicUrl(path).data.publicUrl; }
     const c = map ? map.getCenter() : {lat:46.6,lng:2.5}, pos = S.pos || {lat:c.lat,lng:c.lng}, v = id => ($(id)?.value||'').trim()||null;
     clearInterval(csI); csT = null; const cs = !!$('cs-on')?.checked;
-    const {error} = await sb.from('beer_drops').insert({user_id:S.user.id,qty_cl:S.f.qty,lat:pos.lat,lng:pos.lng,place:v('d-place'),style:S.f.style,brand:v('d-brand'),rating:S.f.rating||null,drunk:S.f.drunk ?? curState(),photo_url,description:v('d-desc'),cul_sec:cs,cul_sec_sec:cs?(parseFloat($('cs-s').value)||null):null});
+    const {error} = await sb.from('beer_drops').insert({user_id:S.user.id,qty_cl:S.f.qty,lat:pos.lat,lng:pos.lng,place:v('d-place'),style:S.f.style,brand:v('d-brand'),rating:S.f.rating||null,drunk:S.f.drunk ?? curState(),photo_url,description:v('d-desc'),cul_sec:cs,cul_sec_sec:cs?(parseFloat($('cs-s').value)||null):null,vomit:!!$('vo-on')?.checked});
     if(error) throw error;
     closeSheet(); toast('Santé ! Drop validé 🍻'); await load(); if(S.tab==='map' && map) map.setView([pos.lat,pos.lng],16);
   }catch(e){ toast('Erreur : '+(e.message||e)); btn.disabled = false; btn.textContent = 'Valider le drop 🍺'; }
 };
 const _bf = beerFull;
-beerFull = d => { const h = _bf(d); return (d && d.cul_sec) ? h.replace(/(<div class="text-lg font-bold">.*?<\/div>)/s, `$1<div class="text-amber-400">⚡ Cul sec${d.cul_sec_sec?' en '+d.cul_sec_sec+' s':''}</div>`) : h; };
+beerFull = d => { const h = _bf(d); if(!d || (!d.cul_sec && !d.vomit)) return h;
+  const b = (d.cul_sec?`<span class="text-amber-400">⚡ Cul sec${d.cul_sec_sec?' en '+d.cul_sec_sec+' s':''}</span> `:'') + (d.vomit?'<span class="text-green-400">🤮 A fait vomir</span>':'');
+  return h.replace(/(<div class="text-lg font-bold">.*?<\/div>)/s, `$1<div>${b}</div>`); };
 
 /* ---------- Feed : cartes cliquables (détail) + cul sec ---------- */
 function decorateFeed(){
@@ -938,7 +940,8 @@ function decorateFeed(){
     const id = (c.innerHTML.match(/cheer\('([^']+)'\)/)||[])[1]; if(!id) return;
     const d = byId(id); if(!d) return;
     c.classList.add('cursor-pointer'); c.onclick = () => showBeer(id);          // clic = fiche détaillée
-    if(d.cul_sec) c.querySelector('.font-semibold')?.insertAdjacentHTML('beforeend',` <span class="text-amber-400 text-sm">⚡ Cul sec${d.cul_sec_sec?' '+d.cul_sec_sec+' s':''}</span>`);
+    const bd = (d.cul_sec?` <span class="text-amber-400 text-sm">⚡ Cul sec${d.cul_sec_sec?' '+d.cul_sec_sec+' s':''}</span>`:'') + (d.vomit?' <span class="text-green-400 text-sm">🤮 Vomi</span>':'');
+    if(bd) c.querySelector('.font-semibold')?.insertAdjacentHTML('beforeend',bd);
   });
 }
 
@@ -960,7 +963,7 @@ openEditDrop = function(id){
     <div><label class="text-sm text-slate-400">Note</label><div class="text-3xl" id="e-star">${[1,2,3,4,5].map(i=>`<span onclick="setEditStar(${i})" class="cursor-pointer">${i<=S.f.rating?'⭐':'☆'}</span>`).join('')}</div></div>
     <div><label class="text-sm text-slate-400">État d'ivresse</label><div class="flex flex-wrap gap-2 mt-1">${DR.map((s,i)=>`<button type="button" class="chip !py-1 ${S.f.drunk===i?'sel':''}" onclick="pick('drunk',${i},this)">${s}</button>`).join('')}</div></div>
     <div class="card space-y-2"><label class="flex items-center gap-2 font-semibold"><input id="cs-on" type="checkbox" ${d.cul_sec?'checked':''} onchange="$('cs-box').classList.toggle('hidden',!this.checked)"> ⚡ Cul sec</label>
-      <div id="cs-box" class="${d.cul_sec?'':'hidden'} flex items-center gap-2"><button type="button" id="cs-btn" class="chip" onclick="csToggle()">▶️ Start</button><input id="cs-s" type="number" step="0.1" min="0" class="inp" value="${d.cul_sec_sec ?? ''}" placeholder="secondes"></div></div>
+      <div id="cs-box" class="${d.cul_sec?'':'hidden'} flex items-center gap-2"><button type="button" id="cs-btn" class="chip" onclick="csToggle()">▶️ Start</button><input id="cs-s" type="number" step="0.1" min="0" class="inp" value="${d.cul_sec_sec ?? ''}" placeholder="secondes"></div><label class="flex items-center gap-2 font-semibold"><input id="vo-on" type="checkbox" ${d.vomit?'checked':''}> 🤮 A fait vomir</label></div>
     <div><label class="text-sm text-slate-400">Photo</label>
       ${d.photo_url?`<div class="my-2 space-y-2"><img src="${esc(d.photo_url)}" class="w-full rounded-xl max-h-48 object-cover"><button type="button" class="chip !py-1 !text-xs !bg-red-950 !text-red-300" onclick="S.f.removePhoto=true;this.parentElement.remove()">Retirer la photo actuelle</button></div>`:''}
       <input id="e-photo" type="file" accept="image/*" capture="environment" class="inp mt-1"></div>
@@ -976,7 +979,7 @@ saveEditDrop = async function(id){
     if(file){ const blob = await compress(file), path = `${S.user.id}/${Date.now()}.jpg`; const up = await sb.storage.from('beer-photos').upload(path,blob,{contentType:'image/jpeg'}); if(up.error) throw up.error; photo_url = sb.storage.from('beer-photos').getPublicUrl(path).data.publicUrl; }
     const v = i => ($(i)?.value||'').trim()||null, cs = !!$('cs-on')?.checked, dt = $('e-date').value;
     clearInterval(csI); csT = null;
-    const payload = {qty_cl:S.f.qty,place:v('e-place'),style:S.f.style,brand:v('e-brand'),rating:S.f.rating||null,drunk:S.f.drunk,photo_url,description:v('e-desc'),cul_sec:cs,cul_sec_sec:cs?(parseFloat($('cs-s').value)||null):null};
+    const payload = {qty_cl:S.f.qty,place:v('e-place'),style:S.f.style,brand:v('e-brand'),rating:S.f.rating||null,drunk:S.f.drunk,photo_url,description:v('e-desc'),cul_sec:cs,cul_sec_sec:cs?(parseFloat($('cs-s').value)||null):null,vomit:!!$('vo-on')?.checked};
     if(dt) payload.created_at = new Date(dt).toISOString();
     const {error} = await sb.from('beer_drops').update(payload).eq('id',id).eq('user_id',S.user.id);
     if(error) throw error;
@@ -994,7 +997,6 @@ async function checkVersion(){
   }catch(e){}
 }
 checkVersion();
-</script>
-  
+</script>  
 </body>
 </html>
