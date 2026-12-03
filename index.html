@@ -49,6 +49,7 @@ const SANDBOX_EMAIL = '';
     <input id="a-mail" type="email" class="inp" placeholder="Email">
     <input id="a-pass" type="password" class="inp" placeholder="Mot de passe (6+ car.)">
     <button type="button" id="a-go" class="w-full bg-amber-500 active:bg-amber-600 text-black font-bold rounded-xl p-3">Connexion</button>
+    <button type="button" id="a-forgot" class="w-full text-xs text-slate-400 hover:text-amber-400 underline py-1">Mot de passe oublié ?</button>
     <button type="button" id="a-sw" class="w-full text-sm text-amber-400 underline py-2">Pas de compte ? S'inscrire</button>
     <p id="a-err" class="text-red-400 text-sm text-center min-h-[1.25rem]"></p>
   </div>
@@ -116,6 +117,7 @@ function swAuth(){
   $('a-pseudo').classList.toggle('hidden', mode === 'login');
   $('a-title').textContent = mode === 'login' ? 'Beer Map — Connexion' : 'Beer Map — Inscription';
   $('a-go').textContent = mode === 'login' ? 'Connexion' : 'Créer mon compte';
+  $('a-forgot').classList.toggle('hidden', mode !== 'login');
   $('a-sw').textContent = mode === 'login' ? "Pas de compte ? S'inscrire" : 'Déjà un compte ? Connexion';
   $('a-err').textContent = '';
 }
@@ -149,15 +151,76 @@ async function doAuth(){
   }
 }
 
+async function forgotPassword(){
+  const errEl = $('a-err'), btn = $('a-forgot');
+  errEl.textContent = '';
+  if (!sb) return errEl.textContent = "Client Supabase indisponible.";
+
+  const email = $('a-mail').value.trim();
+  if (!email) return errEl.textContent = 'Entre d\'abord ton adresse email ci-dessus.';
+
+  btn.disabled = true;
+  const prev = btn.textContent;
+  btn.textContent = 'Envoi du lien...';
+  try {
+    const redirectTo = location.href.split('#')[0].split('?')[0];
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo });
+    if (error) return errEl.textContent = error.message;
+    errEl.className = 'text-emerald-400 text-sm text-center min-h-[1.25rem]';
+    errEl.textContent = 'Email de réinitialisation envoyé. Ouvre le lien reçu pour choisir un nouveau mot de passe.';
+  } catch (e) {
+    errEl.className = 'text-red-400 text-sm text-center min-h-[1.25rem]';
+    errEl.textContent = 'Erreur : ' + (e.message || e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+}
+
+function openResetPasswordSheet(){
+  stack = [];
+  openSheet(()=>`<h2 class="text-xl font-bold mb-2">Nouveau mot de passe 🔑</h2>
+    <p class="text-sm text-slate-400 mb-3">Choisis ton nouveau mot de passe (6 caractères minimum).</p>
+    <div class="space-y-3">
+      <input id="rp-pass1" type="password" class="inp" placeholder="Nouveau mot de passe (6+ car.)">
+      <input id="rp-pass2" type="password" class="inp" placeholder="Confirme le mot de passe">
+      <button type="button" id="rp-ok" onclick="submitResetPassword()" class="w-full bg-amber-500 text-black font-extrabold rounded-xl p-3.5">Valider le mot de passe</button>
+    </div>`);
+}
+
+async function submitResetPassword(){
+  const p1 = $('rp-pass1')?.value || '';
+  const p2 = $('rp-pass2')?.value || '';
+  if (p1.length < 6) return toast('6 caractères minimum');
+  if (p1 !== p2) return toast('Les mots de passe ne correspondent pas');
+  const btn = $('rp-ok'); btn.disabled = true; btn.textContent = 'Mise à jour…';
+  try {
+    const { error } = await sb.auth.updateUser({ password: p1 });
+    if (error) throw error;
+    toast('Mot de passe mis à jour ✅');
+    closeSheet();
+  } catch (e) {
+    toast('Erreur : ' + (e.message || e));
+    btn.disabled = false;
+    btn.textContent = 'Valider le mot de passe';
+  }
+}
+
 $('a-go').addEventListener('click', doAuth);
 $('a-sw').addEventListener('click', swAuth);
+$('a-forgot').addEventListener('click', forgotPassword);
 
 if (sb) {
   sb.auth.onAuthStateChange((ev, session) => {
     if (session) {
       S.user = session.user;
       $('auth').classList.add('hidden');
-      setTimeout(init, 200);
+      setTimeout(async () => {
+        await init();
+        if (ev === 'PASSWORD_RECOVERY' || location.hash.includes('type=recovery')) {
+          openResetPasswordSheet();
+        }
+      }, 200);
     } else {
       S.user = null;
       $('auth').classList.remove('hidden');
@@ -519,7 +582,7 @@ function renderStats(){
   ${bars('Formats',Object.entries(fm).sort((a,b)=>b[1]-a[1]))}${bars('Top styles',topItems(ds,d=>d.style))}${bars('Top marques',topItems(ds,d=>d.brand&&d.brand.trim()))}${bars('Top spots',topItems(ds,d=>d.place&&d.place.trim()))}${bars('Ivresse moyenne par soirée (0-4)',hist)}<div class="h-24"></div>`;
 }
 
-// ---------- Profil & Amis ----------
+// ---------- Profil, Amis & Compte ----------
 function renderProfile(){
   const ds = S.drops.filter(d=>d.user_id===S.user.id), p = S.me;
   const sandboxHtml = canUseSandbox() ? `
@@ -578,9 +641,63 @@ function renderProfile(){
       </div>
     </div>
   `).join('') || '<p class="text-slate-500 text-sm">Aucun ami pour l\'instant</p>'}</div>
+  <details class="card space-y-2"><summary class="font-bold cursor-pointer">🔒 Changer mon mot de passe</summary>
+    <div class="space-y-2 mt-3">
+      <input id="cp-pass1" type="password" class="inp" placeholder="Nouveau mot de passe (6+ car.)">
+      <input id="cp-pass2" type="password" class="inp" placeholder="Confirme le nouveau mot de passe">
+      <button type="button" id="cp-ok" onclick="changePassword()" class="chip sel w-full text-center">Enregistrer le nouveau mot de passe</button>
+    </div>
+  </details>
   ${sandboxHtml}
   <button type="button" class="chip w-full" onclick="sb.auth.signOut()">Déconnexion</button>
+  <button type="button" id="del-acc" onclick="deleteProfile()" class="chip w-full !bg-red-950 !text-red-300 border border-red-800">🗑️ Supprimer mon profil</button>
   <p class="text-xs text-slate-500 text-center px-4 pb-28">🍃 L'abus d'alcool est dangereux pour la santé, à consommer avec modération. Ne conduis jamais après avoir bu, et veille sur tes potes. Interdit aux moins de 18 ans.</p>`;
+}
+
+async function changePassword(){
+  const p1 = $('cp-pass1')?.value || '';
+  const p2 = $('cp-pass2')?.value || '';
+  if (p1.length < 6) return toast('6 caractères minimum');
+  if (p1 !== p2) return toast('Les mots de passe ne correspondent pas');
+  const btn = $('cp-ok'); btn.disabled = true; btn.textContent = 'Enregistrement…';
+  try {
+    const { error } = await sb.auth.updateUser({ password: p1 });
+    if (error) throw error;
+    $('cp-pass1').value = '';
+    $('cp-pass2').value = '';
+    toast('Mot de passe modifié ✅');
+  } catch (e) {
+    toast('Erreur : ' + (e.message || e));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Enregistrer le nouveau mot de passe';
+  }
+}
+
+async function deleteProfile(){
+  if (!confirm('Supprimer définitivement ton profil, tes drops et ton compte ? Cette action est irréversible.')) return;
+  const btn = $('del-acc'); btn.disabled = true; btn.textContent = 'Suppression…';
+  try {
+    const myDrops = S.drops.filter(d => d.user_id === S.user.id);
+    const photoPaths = myDrops
+      .map(d => d.photo_url && d.photo_url.includes('/beer-photos/') ? d.photo_url.split('/beer-photos/')[1]?.split('?')[0] : null)
+      .filter(Boolean)
+      .map(p => decodeURIComponent(p));
+    if (photoPaths.length) {
+      await sb.storage.from('beer-photos').remove(photoPaths);
+    }
+
+    const { data, error } = await sb.rpc('delete_my_account');
+    if (error) throw error;
+    if (data !== 'OK') throw new Error(data || 'Suppression impossible');
+
+    await sb.auth.signOut();
+    toast('Profil supprimé');
+  } catch (e) {
+    toast('Erreur : ' + (e.message || e));
+    btn.disabled = false;
+    btn.textContent = '🗑️ Supprimer mon profil';
+  }
 }
 
 async function addFriend(){
