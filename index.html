@@ -191,7 +191,7 @@ const placeName = c => c.drops.find(d=>d.place)?.place || 'ce spot';
 async function init(){
   if(!map && window.L){
     map = L.map('map',{zoomControl:false}).setView([46.6,2.5],5);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{attribution:'© OpenStreetMap © CARTO',maxZoom:19}).addTo(map);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors',maxZoom:19}).addTo(map);
     layer = L.layerGroup().addTo(map);
     navigator.geolocation?.getCurrentPosition(p=>{ S.pos={lat:p.coords.latitude,lng:p.coords.longitude}; map.setView([S.pos.lat,S.pos.lng],15); },()=>{},{enableHighAccuracy:true});
   }
