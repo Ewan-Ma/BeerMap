@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<title>Beer Map</title>
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Beer Map">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230f172a'/%3E%3Ctext x='50' y='72' font-size='60' text-anchor='middle'%3E%F0%9F%8D%BA%3C/text%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%230f172a'/%3E%3Ctext x='50' y='72' font-size='60' text-anchor='middle'%3E%F0%9F%8D%BA%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/lucide@0.436.0/dist/umd/lucide.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+html,body{height:100%;margin:0;background:#0f172a;color:#e2e8f0;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+.chip{padding:.6rem .9rem;border-radius:1rem;background:#1e293b;font-weight:600;font-size:.9rem}
+.chip.sel{background:#f59e0b;color:#000}
+.card{background:#1e293b;border-radius:1rem;padding:.9rem}
+.inp{width:100%;background:#0f172a;border:1px solid #334155;border-radius:.75rem;padding:.7rem;color:#fff}
+.pin{font-size:26px;background:#0f172a;border:2px solid #f59e0b;border-radius:50%;width:44px;height:44px;display:flex;align-items:center;justify-content:center;position:relative;box-shadow:0 2px 8px #0008}
+.pin b{position:absolute;top:-6px;right:-6px;background:#f59e0b;color:#000;font-size:11px;border-radius:99px;padding:0 5px}
+.leaflet-container{background:#0f172a}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:110px;z-index:5000}
+</style>
+</head>
+<body>
+<script>
+// ====== CONFIG : renseigne tes clés Supabase ici ======
+const SUPABASE_URL = 'https://quakrzwfjdtrfaauiftz.supabase.co/rest/v1/';
+const SUPABASE_ANON_KEY = 'sb_publishable_NK9eHF0CRBRh_awLJpZJqw_7kcNwlWW';
+// ======================================================
+</script>
+
+<div id="auth" class="fixed inset-0 z-[6000] bg-slate-900 flex items-center justify-center p-6">
+  <div class="w-full max-w-sm space-y-3">
+    <div class="text-center text-6xl">🍺</div>
+    <h1 class="text-center text-2xl font-bold">Beer Map</h1>
+    <input id="a-pseudo" class="inp hidden" placeholder="Pseudo">
+    <input id="a-mail" type="email" class="inp" placeholder="Email">
+    <input id="a-pass" type="password" class="inp" placeholder="Mot de passe (6+ car.)">
+    <button id="a-go" class="w-full bg-amber-500 text-black font-bold rounded-xl p-3" onclick="doAuth()">Connexion</button>
+    <button id="a-sw" class="w-full text-sm text-slate-400" onclick="swAuth()">Pas de compte ? S'inscrire</button>
+    <p id="a-err" class="text-red-400 text-sm text-center"></p>
+  </div>
+</div>
+
+<main class="h-full relative" style="padding-bottom:70px">
+  <section id="v-map" class="absolute inset-0" style="bottom:70px">
+    <div id="map" class="w-full h-full"></div>
+    <div class="absolute top-0 left-0 right-0 z-[1000] flex gap-2 p-3" style="padding-top:max(.75rem,env(safe-area-inset-top))">
+      <button class="chip sel" data-f="all" onclick="setF('all')">Tous</button>
+      <button class="chip" data-f="me" onclick="setF('me')">Moi</button>
+      <button class="chip" data-f="tonight" onclick="setF('tonight')">Ce soir</button>
+    </div>
+  </section>
+  <section id="v-feed" class="hidden h-full overflow-y-auto p-3 space-y-3" style="padding-top:max(.75rem,env(safe-area-inset-top))"></section>
+  <section id="v-stats" class="hidden h-full overflow-y-auto p-3 space-y-3" style="padding-top:max(.75rem,env(safe-area-inset-top))"></section>
+  <section id="v-profile" class="hidden h-full overflow-y-auto p-3 space-y-3" style="padding-top:max(.75rem,env(safe-area-inset-top))"></section>
+</main>
+
+<button onclick="openDrop()" class="fixed z-[1500] left-1/2 -translate-x-1/2 bg-amber-500 text-black font-extrabold rounded-full px-6 py-3 shadow-xl" style="bottom:84px">+ Drop une bière</button>
+
+<nav class="fixed bottom-0 inset-x-0 z-[1400] bg-slate-900 border-t border-slate-800 flex justify-around" style="padding-bottom:env(safe-area-inset-bottom)">
+  <button class="tb flex-1 py-3 flex flex-col items-center text-xs" data-t="map" onclick="setTab('map')"><i data-lucide="map"></i>Carte</button>
+  <button class="tb flex-1 py-3 flex flex-col items-center text-xs" data-t="feed" onclick="setTab('feed')"><i data-lucide="beer"></i>Feed</button>
+  <button class="tb flex-1 py-3 flex flex-col items-center text-xs" data-t="stats" onclick="setTab('stats')"><i data-lucide="bar-chart-3"></i>Stats</button>
+  <button class="tb flex-1 py-3 flex flex-col items-center text-xs" data-t="profile" onclick="setTab('profile')"><i data-lucide="user"></i>Profil</button>
+</nav>
+
+<div id="sheet" class="hidden fixed inset-0 z-[5000]">
+  <div class="absolute inset-0 bg-black/60" onclick="closeSheet()"></div>
+  <div class="absolute bottom-0 inset-x-0 bg-slate-900 rounded-t-3xl p-4 max-h-[88vh] overflow-y-auto" style="padding-bottom:max(1rem,env(safe-area-inset-bottom))">
+    <div id="sheetc"></div>
+  </div>
+</div>
+<div id="toast" class="hidden bg-white text-black rounded-full px-4 py-2 text-sm font-semibold"></div>
+
+<script>
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const DR = ['😇 Sobre','🙂 Pompette','🤪 Bien entamé','🥴 Bourré','💀 Légendaire'];
+const STYLES = ['Blonde','IPA','Blanche','Ambrée','Brune','Stout','Sour','Pils','Cidre/Autre'];
+const COLS = ['#ef4444','#f97316','#eab308','#22c55e','#06b6d4','#6366f1','#d946ef','#ec4899'];
+const S = {user:null,me:null,profiles:{},friends:[],drops:[],cheers:[],filter:'all',tab:'map',pos:null,f:{},cl:[]};
+let map, layer, stack = [], mode = 'login';
+
+// ---------- PWA ----------
+(function(){
+  const icon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%230f172a'/%3E%3Ctext x='50' y='72' font-size='60' text-anchor='middle'%3E%F0%9F%8D%BA%3C/text%3E%3C/svg%3E";
+  const m = {name:'Beer Map',short_name:'Beer Map',start_url:location.href.split('#')[0],display:'standalone',background_color:'#0f172a',theme_color:'#0f172a',icons:[{src:icon,sizes:'any',type:'image/svg+xml',purpose:'any'}]};
+  const l = document.createElement('link'); l.rel = 'manifest';
+  l.href = URL.createObjectURL(new Blob([JSON.stringify(m)],{type:'application/manifest+json'}));
+  document.head.appendChild(l);
+})();
+
+// ---------- Utils ----------
+const col = s => COLS[[...String(s)].reduce((a,c)=>a+c.charCodeAt(0),0) % COLS.length];
+const pseudoOf = id => S.profiles[id]?.pseudo || '?';
+const avatar = (id, sz='w-10 h-10') => `<div class="${sz} rounded-full flex items-center justify-center font-bold text-white shrink-0" style="background:${col(pseudoOf(id))}">${esc(pseudoOf(id).slice(0,2).toUpperCase())}</div>`;
+const ago = t => { const m = Math.max(0,Math.round((Date.now()-new Date(t))/6e4)); return m<1?"à l'instant":m<60?`il y a ${m} min`:m<1440?`il y a ${Math.round(m/60)} h`:`il y a ${Math.round(m/1440)} j`; };
+const hhmm = t => new Date(t).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
+const lit = cl => (cl/100).toFixed(2).replace(/\.?0+$/,'') + ' L';
+const vol = a => a.reduce((s,d)=>s+d.qty_cl,0);
+const nk = t => { const d = new Date(+new Date(t)-216e5); return d.getFullYear()+'-'+d.getMonth()+'-'+d.getDate(); };
+const byId = id => S.drops.find(d=>d.id===id);
+function toast(m){ const t=$('toast'); t.textContent=m; t.classList.remove('hidden'); clearTimeout(toast.t); toast.t=setTimeout(()=>t.classList.add('hidden'),2500); }
+function dist(a,b){ if(a.lat==null||b.lat==null) return Infinity; const R=6371e3,r=x=>x*Math.PI/180,dl=r(b.lat-a.lat),dg=r(b.lng-a.lng); const h=Math.sin(dl/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dg/2)**2; return 2*R*Math.asin(Math.sqrt(h)); }
+function clusters(list){
+  const cs = [];
+  [...list].sort((a,b)=>new Date(a.created_at)-new Date(b.created_at)).forEach(d=>{
+    const k = nk(d.created_at), pl = d.place ? d.place.trim().toLowerCase() : null;
+    let c = cs.find(c=>c.k===k && ((pl && c.places.has(pl)) || dist(c,d)<100));
+    if(!c){ c = {k,lat:d.lat,lng:d.lng,places:new Set(),drops:[]}; cs.push(c); }
+    if(c.lat==null && d.lat!=null){ c.lat=d.lat; c.lng=d.lng; }
+    c.drops.push(d); if(pl) c.places.add(pl);
+  });
+  return cs;
+}
+const users = c => new Set(c.drops.map(d=>d.user_id));
+const placeName = c => c.drops.find(d=>d.place)?.place || 'ce spot';
+
+// ---------- Auth ----------
+function swAuth(){ mode = mode==='login'?'signup':'login'; $('a-pseudo').classList.toggle('hidden',mode==='login'); $('a-go').textContent = mode==='login'?'Connexion':"Créer mon compte"; $('a-sw').textContent = mode==='login'?"Pas de compte ? S'inscrire":'Déjà un compte ? Connexion'; }
+async function doAuth(){
+  $('a-err').textContent=''; const email=$('a-mail').value.trim(), password=$('a-pass').value, pseudo=$('a-pseudo').value.trim();
+  if(mode==='signup' && !pseudo) return $('a-err').textContent='Pseudo requis';
+  const r = mode==='login' ? await sb.auth.signInWithPassword({email,password}) : await sb.auth.signUp({email,password,options:{data:{pseudo}}});
+  if(r.error) return $('a-err').textContent = r.error.message;
+  if(!r.data.session) $('a-err').textContent = 'Compte créé : confirme ton email puis connecte-toi.';
+}
+sb.auth.onAuthStateChange((ev,session)=>{ if(session){ S.user=session.user; $('auth').classList.add('hidden'); setTimeout(init,300); } else { S.user=null; $('auth').classList.remove('hidden'); } });
+
+async function init(){
+  if(!map){
+    map = L.map('map',{zoomControl:false}).setView([46.6,2.5],5);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{attribution:'© OpenStreetMap © CARTO',maxZoom:19}).addTo(map);
+    layer = L.layerGroup().addTo(map);
+    navigator.geolocation?.getCurrentPosition(p=>{ S.pos={lat:p.coords.latitude,lng:p.coords.longitude}; map.setView([S.pos.lat,S.pos.lng],15); },()=>{},{enableHighAccuracy:true});
+  }
+  await load(); setTab(S.tab);
+}
+async function load(){
+  const [p,f,d,c] = await Promise.all([
+    sb.from('profiles').select('*'), sb.from('friendships').select('friend_id'),
+    sb.from('beer_drops').select('*').order('created_at',{ascending:false}).limit(1500), sb.from('cheers').select('*')]);
+  S.profiles = Object.fromEntries((p.data||[]).map(x=>[x.id,x]));
+  S.me = S.profiles[S.user.id] || {pseudo:'?',invite_code:'...'};
+  S.friends = (f.data||[]).map(x=>x.friend_id);
+  S.drops = d.data||[]; S.cheers = c.data||[];
+  render();
+}
+
+// ---------- Navigation ----------
+function setTab(t){
+  S.tab = t;
+  ['map','feed','stats','profile'].forEach(x=>$('v-'+x).classList.toggle('hidden',x!==t));
+  document.querySelectorAll('.tb').forEach(b=>b.style.color = b.dataset.t===t?'#f59e0b':'#94a3b8');
+  if(t==='map') setTimeout(()=>map.invalidateSize(),50);
+  lucide.createIcons(); render();
+}
+function setF(f){ S.filter=f; document.querySelectorAll('[data-f]').forEach(b=>b.classList.toggle('sel',b.dataset.f===f)); renderMap(); }
+function render(){ if(!S.user) return; ({map:renderMap,feed:renderFeed,stats:renderStats,profile:renderProfile})[S.tab](); }
+
+// ---------- Sheet ----------
+function openSheet(fn){ stack.push(fn); paint(); }
+function back(){ stack.pop(); stack.length ? paint() : closeSheet(); }
+function paint(){ $('sheetc').innerHTML = `<div class="flex justify-between mb-3 text-slate-400">${stack.length>1?'<button onclick="back()">← Retour</button>':'<span></span>'}<button onclick="closeSheet()">✕</button></div>` + stack[stack.length-1](); $('sheet').classList.remove('hidden'); }
+function closeSheet(){ stack=[]; $('sheet').classList.add('hidden'); }
+
+// ---------- Cheers ----------
+const cheersOf = id => S.cheers.filter(c=>c.drop_id===id);
+function cheerBtn(d){
+  const cs = cheersOf(d.id), mine = cs.some(c=>c.user_id===S.user.id);
+  return `<div class="mt-2"><button onclick="event.stopPropagation();cheer('${d.id}')" class="chip ${mine?'sel':''}">Santé ! 🍻 ${cs.length}</button>${cs.length?`<span class="text-xs text-slate-400 ml-2">${cs.map(c=>esc(pseudoOf(c.user_id))).join(', ')}</span>`:''}</div>`;
+}
+async function cheer(id){
+  const mine = S.cheers.some(c=>c.drop_id===id && c.user_id===S.user.id);
+  if(mine){ S.cheers = S.cheers.filter(c=>!(c.drop_id===id&&c.user_id===S.user.id)); await sb.from('cheers').delete().match({drop_id:id,user_id:S.user.id}); }
+  else { S.cheers.push({drop_id:id,user_id:S.user.id}); await sb.from('cheers').insert({drop_id:id,user_id:S.user.id}); }
+  if(stack.length) paint(); render();
+}
+
+// ---------- Cards ----------
+const stars = n => n ? '⭐'.repeat(n) : '';
+function beerFull(d){
+  if(!d) return '';
+  return `<div class="space-y-2"><div class="flex items-center gap-3">${avatar(d.user_id)}<div><div class="font-bold">${esc(pseudoOf(d.user_id))}</div><div class="text-xs text-slate-400">${ago(d.created_at)} · ${hhmm(d.created_at)}</div></div></div>
+  ${d.photo_url?`<img src="${esc(d.photo_url)}" class="w-full rounded-xl max-h-72 object-cover">`:''}
+  <div class="text-lg font-bold">🍺 ${d.qty_cl} cL ${d.brand?'· '+esc(d.brand):''} ${d.style?`<span class="text-sm text-amber-400">${esc(d.style)}</span>`:''}</div>
+  <div>${stars(d.rating)} ${d.drunk!=null?`<span class="chip !py-1 !text-xs">${DR[d.drunk]}</span>`:''}</div>
+  ${d.place?`<div>📍 ${esc(d.place)}</div>`:''}${d.lat!=null?`<div class="text-xs text-slate-500">${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}</div>`:''}
+  ${d.description?`<p class="text-slate-300">${esc(d.description)}</p>`:''}${cheerBtn(d)}</div>`;
+}
+const showBeer = id => openSheet(()=>beerFull(byId(id)));
+function beerRow(d, who){
+  return `<div class="card flex items-center gap-3 cursor-pointer" onclick="showBeer('${d.id}')"><div class="text-xs text-slate-400 w-12">${hhmm(d.created_at)}</div><div class="flex-1 min-w-0"><div class="font-semibold truncate">${who?esc(pseudoOf(d.user_id))+' · ':''}${d.qty_cl} cL ${d.brand?esc(d.brand):''} ${d.style?'· '+esc(d.style):''}</div><div class="text-xs text-slate-400">${stars(d.rating)} ${d.drunk!=null?DR[d.drunk]:''}</div></div><div>${cheersOf(d.id).length?'🍻'+cheersOf(d.id).length:''}</div></div>`;
+}
+function clSheet(c){
+  const us = [...users(c)], party = us.length>1;
+  const ds = [...c.drops].sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  const dr = ds.filter(d=>d.drunk!=null).map(d=>DR[d.drunk].split(' ')[0]).join(' → ');
+  let h = `<h2 class="text-xl font-bold mb-1">${party?'Soirée collective 🎉':'Récap de la session 🍻'}</h2><div class="text-slate-400 mb-3">📍 ${esc(placeName(c))}</div>
+  <div class="grid grid-cols-2 gap-2 mb-3"><div class="card text-center"><div class="text-2xl font-bold text-amber-400">${lit(vol(ds))}</div><div class="text-xs">Volume total</div></div><div class="card text-center"><div class="text-2xl font-bold text-amber-400">${ds.length}</div><div class="text-xs">Bières</div></div></div>`;
+  if(party){
+    h += `<h3 class="font-bold mb-2">Classement</h3>` + us.map(u=>({u,l:ds.filter(d=>d.user_id===u)})).sort((a,b)=>vol(b.l)-vol(a.l)).map((x,i)=>`<div class="mb-3"><div class="flex items-center gap-2 mb-1">${['🥇','🥈','🥉'][i]||''}${avatar(x.u,'w-8 h-8')}<b>${esc(pseudoOf(x.u))}</b> : ${x.l.length} bière${x.l.length>1?'s':''} / ${lit(vol(x.l))}</div><div class="space-y-1">${x.l.map(d=>beerRow(d)).join('')}</div></div>`).join('');
+  } else {
+    if(dr) h += `<div class="card mb-3 text-sm">État d'ivresse : ${dr}</div>`;
+    h += `<div class="space-y-1">${ds.map(d=>beerRow(d)).join('')}</div>`;
+  }
+  return h;
+}
+const showCl = i => openSheet(()=>clSheet(S.cl[i]));
+
+// ---------- Map ----------
+function visible(){
+  return S.drops.filter(d => S.filter==='me' ? d.user_id===S.user.id : S.filter==='tonight' ? Date.now()-new Date(d.created_at) < 432e5 : true);
+}
+function renderMap(){
+  if(!map) return; layer.clearLayers();
+  clusters(visible()).forEach(c=>{
+    if(c.lat==null) return;
+    const n = c.drops.length, u = users(c).size, emoji = n===1?'🍺':u>1?'🎉':'🍻';
+    const m = L.marker([c.lat,c.lng],{icon:L.divIcon({className:'',iconSize:[44,44],iconAnchor:[22,22],html:`<div class="pin">${emoji}${n>1?`<b>${n}</b>`:''}</div>`})});
+    m.on('click',()=>{ stack=[]; openSheet(()=> n===1 ? beerFull(c.drops[0]) : clSheet(c)); });
+    m.addTo(layer);
+  });
+}
+
+// ---------- Feed ----------
+function renderFeed(){
+  S.cl = clusters(S.drops).filter(c=>c.drops.length>1).sort((a,b)=>new Date(b.drops.at(-1).created_at)-new Date(a.drops.at(-1).created_at));
+  const banners = S.cl.slice(0,5).map((c,i)=>`<div class="card border border-amber-500 cursor-pointer" onclick="showCl(${i})">🔥 <b>Soirée chez ${esc(placeName(c))}</b> — ${c.drops.length} bières · ${users(c).size} pers. · ${lit(vol(c.drops))}</div>`).join('');
+  const cards = S.drops.slice(0,100).map(d=>`<div class="card"><div class="flex items-center gap-3">${avatar(d.user_id)}<div class="flex-1"><b>${esc(pseudoOf(d.user_id))}</b><div class="text-xs text-slate-400">${ago(d.created_at)}${d.place?' · 📍 '+esc(d.place):''}</div></div>${d.drunk!=null?`<span class="chip !py-1 !text-xs">${DR[d.drunk]}</span>`:''}</div>
+  <div class="mt-2 font-semibold">🍺 ${d.qty_cl} cL ${d.brand?'· '+esc(d.brand):''} ${d.style?`<span class="text-amber-400 text-sm">${esc(d.style)}</span>`:''} ${stars(d.rating)}</div>
+  ${d.photo_url?`<img src="${esc(d.photo_url)}" loading="lazy" class="w-full rounded-xl mt-2 max-h-72 object-cover">`:''}${d.description?`<p class="text-slate-300 mt-1">${esc(d.description)}</p>`:''}${cheerBtn(d)}</div>`).join('');
+  $('v-feed').innerHTML = `<h1 class="text-xl font-bold">Feed</h1>${banners}${cards || '<p class="text-slate-400 text-center mt-10">Aucun drop pour le moment. Lance le premier ! 🍺</p>'}<div class="h-24"></div>`;
+}
+
+// ---------- Stats ----------
+function bars(title, entries, unit=''){
+  const mx = Math.max(1,...entries.map(e=>e[1]));
+  return `<div class="card"><h3 class="font-bold mb-2">${title}</h3>${entries.length?entries.map(([k,v])=>`<div class="mb-2"><div class="flex justify-between text-sm"><span>${esc(k)}</span><span>${v}${unit}</span></div><div class="h-2 bg-slate-900 rounded"><div class="h-2 bg-amber-500 rounded" style="width:${v/mx*100}%"></div></div></div>`).join(''):'<p class="text-slate-500 text-sm">Pas encore de données</p>'}</div>`;
+}
+const top = (ds, f, n=5) => Object.entries(ds.reduce((o,d)=>{ const k=f(d); if(k) o[k]=(o[k]||0)+1; return o; },{})).sort((a,b)=>b[1]-a[1]).slice(0,n);
+function renderStats(){
+  const ds = S.drops.filter(d=>d.user_id===S.user.id), cs = clusters(ds), nights = cs.length;
+  const fm = {}; ds.forEach(d=>{ const k = d.qty_cl>=100?'1 L':d.qty_cl+' cL'; fm[k]=(fm[k]||0)+1; });
+  const hist = cs.map(c=>{ const x=c.drops.filter(d=>d.drunk!=null); return x.length?[c.k.split('-').reverse().map((v,i)=>i===1?+v+1:v).join('/'),+(x.reduce((s,d)=>s+d.drunk,0)/x.length).toFixed(1)]:null; }).filter(Boolean).slice(-7);
+  $('v-stats').innerHTML = `<h1 class="text-xl font-bold">Mes stats</h1><div class="grid grid-cols-2 gap-2">
+  ${[[lit(vol(ds)),'Volume total'],[ds.length,'Bières'],[nights,'Soirées'],[nights?(ds.length/nights).toFixed(1):0,'Bières / soirée']].map(k=>`<div class="card text-center"><div class="text-2xl font-bold text-amber-400">${k[0]}</div><div class="text-xs">${k[1]}</div></div>`).join('')}</div>
+  ${bars('Formats',Object.entries(fm).sort((a,b)=>b[1]-a[1]))}${bars('Top styles',top(ds,d=>d.style))}${bars('Top marques',top(ds,d=>d.brand&&d.brand.trim()))}${bars('Top spots',top(ds,d=>d.place&&d.place.trim()))}${bars('Ivresse moyenne par soirée (0-4)',hist)}<div class="h-24"></div>`;
+}
+
+// ---------- Profil ----------
+function renderProfile(){
+  const ds = S.drops.filter(d=>d.user_id===S.user.id), p = S.me;
+  $('v-profile').innerHTML = `<div class="card text-center space-y-2">${avatar(p.id||S.user.id,'w-20 h-20 mx-auto text-2xl')}<div class="text-xl font-bold">${esc(p.pseudo)}</div>
+  <button class="chip" onclick="navigator.clipboard.writeText('${esc(p.invite_code)}').then(()=>toast('Code copié !'))">${esc(p.invite_code)} 📋</button>
+  <div class="text-sm text-slate-400">${ds.length} bières · ${lit(vol(ds))} · ${clusters(ds).length} soirées</div></div>
+  <div class="card space-y-2"><h3 class="font-bold">Ajouter un ami</h3><div class="flex gap-2"><input id="fr-q" class="inp" placeholder="Pseudo exact ou BEER-1234"><button class="chip sel" onclick="addFriend()">Ajouter</button></div></div>
+  <div class="card"><h3 class="font-bold mb-2">Mes amis (${S.friends.length})</h3>${S.friends.map(id=>`<div class="flex items-center gap-2 mb-2">${avatar(id,'w-8 h-8')}${esc(pseudoOf(id))}${S.profiles[id]?.is_test?' <span class="text-xs text-slate-500">(test)</span>':''}</div>`).join('') || '<p class="text-slate-500 text-sm">Aucun ami pour l\'instant</p>'}</div>
+  <details class="card"><summary class="font-bold cursor-pointer">🛠️ Mode Test / Sandbox</summary><div class="space-y-2 mt-3"><p class="text-xs text-slate-400">Génère des données de test autour de ta position (marquées is_test).</p><button class="chip w-full" onclick="genTest()">Générer les données de test</button><button class="chip w-full !bg-red-600" onclick="delTest()">Supprimer toutes les données de test</button></div></details>
+  <button class="chip w-full" onclick="sb.auth.signOut()">Déconnexion</button>
+  <p class="text-xs text-slate-500 text-center px-4 pb-28">🍃 L'abus d'alcool est dangereux pour la santé, à consommer avec modération. Ne conduis jamais après avoir bu, et veille sur tes potes. Interdit aux moins de 18 ans.</p>`;
+}
+async function addFriend(){
+  const q = $('fr-q').value.trim(); if(!q) return;
+  const {data,error} = await sb.rpc('add_friend',{q}); toast(error?error.message:data==='OK'?'Ami ajouté ! 🍻':data);
+  if(data==='OK') load();
+}
+async function genTest(){
+  const pos = S.pos || (()=>{ const c=map.getCenter(); return {lat:c.lat,lng:c.lng}; })();
+  const rnd = () => Math.floor(Math.random()*9000+1000);
+  const fk = ['Lucas','Tom'].map(n=>({id:crypto.randomUUID(),pseudo:'Test'+n+rnd(),invite_code:'TEST-'+rnd()+Math.floor(Math.random()*99),is_test:true}));
+  let r = await sb.from('profiles').insert(fk); if(r.error) return toast(r.error.message);
+  const me = S.user.id, now = Date.now();
+  await sb.from('friendships').insert(fk.flatMap(f=>[{user_id:me,friend_id:f.id,is_test:true},{user_id:f.id,friend_id:me,is_test:true}]));
+  const mk = (u,min,dlat,dlng,place,o={}) => ({user_id:u,created_at:new Date(now-min*6e4).toISOString(),lat:pos.lat+dlat,lng:pos.lng+dlng,place,is_test:true,qty_cl:33,...o});
+  const rows = [
+    mk(fk[0].id,50,.004,.004,'Parc test',{brand:'Pelforth',style:'Brune',rating:4,drunk:1}),
+    mk(me,60,.003,-.003,'Appart de Max',{brand:'Chouffe',style:'Blonde',drunk:0}), mk(me,40,.003,-.003,'Appart de Max',{qty_cl:50,style:'IPA',rating:5,drunk:2}), mk(me,15,.003,-.003,'Appart de Max',{drunk:3,description:'Dernière !'}),
+    mk(fk[0].id,45,-.003,.0005,'Bar le Central',{brand:'8.6',qty_cl:50,drunk:2}), mk(fk[0].id,30,-.003,.0005,'Bar le Central',{qty_cl:25,drunk:3}),
+    mk(fk[1].id,35,-.003,.0005,'Bar le Central',{style:'Pils',rating:3,drunk:1}), mk(fk[1].id,20,-.003,.0005,'Bar le Central',{qty_cl:100,drunk:4,description:'Pinte offerte'}),
+    mk(me,10,-.003,.0005,'Bar le Central',{style:'Blanche',drunk:2})];
+  r = await sb.from('beer_drops').insert(rows); toast(r.error?r.error.message:'Données de test créées 🧪'); await load();
+}
+async function delTest(){
+  if(!confirm('Supprimer toutes les données de test ?')) return;
+  await sb.from('beer_drops').delete().eq('is_test',true); await sb.from('friendships').delete().eq('is_test',true); await sb.from('profiles').delete().eq('is_test',true);
+  toast('Données de test supprimées 🧹'); await load();
+}
+
+// ---------- Drop ----------
+function openDrop(){
+  S.f = {qty:null,style:null,drunk:null,rating:0}; stack=[];
+  navigator.geolocation?.getCurrentPosition(p=>{ S.pos={lat:p.coords.latitude,lng:p.coords.longitude}; },()=>{},{enableHighAccuracy:true});
+  const places = [...new Set(S.drops.map(d=>d.place&&d.place.trim()).filter(Boolean))];
+  const quick = top(S.drops,d=>d.place&&d.place.trim(),4).map(x=>x[0]);
+  openSheet(()=>`<h2 class="text-xl font-bold mb-3">Drop une bière 🍺</h2>
+  <div class="grid grid-cols-4 gap-2 mb-2" id="g-qty">${[25,33,50,100].map(q=>`<button class="chip !py-4 text-center" onclick="pick('qty',${q},this)">${q===100?'1 L':q+' cL'}</button>`).join('')}</div>
+  <input type="number" min="1" class="inp mb-3" placeholder="Autre (cL)" oninput="S.f.qty=+this.value||null;document.querySelectorAll('#g-qty .chip').forEach(c=>c.classList.remove('sel'))">
+  <button id="b-ok" onclick="submitDrop()" class="w-full bg-amber-500 text-black font-extrabold rounded-xl p-4 text-lg mb-3">Valider le drop 🍺</button>
+  <details><summary class="chip cursor-pointer">Ajouter des détails +</summary><div class="space-y-3 mt-3">
+    <div><label class="text-sm text-slate-400">Lieu</label><input id="d-place" list="pl" class="inp" placeholder="Chez Tonton, Bar le Central…"><datalist id="pl">${places.map(p=>`<option value="${esc(p)}">`).join('')}</datalist>
+    <div class="flex flex-wrap gap-2 mt-2">${[...new Set([...quick,'Chez moi','Bar'])].slice(0,6).map(p=>`<button class="chip !py-1" onclick="$('d-place').value='${esc(p).replace(/'/g,'')}'">${esc(p)}</button>`).join('')}</div></div>
+    <div><label class="text-sm text-slate-400">Style</label><div class="flex flex-wrap gap-2" id="g-style">${STYLES.map(s=>`<button class="chip !py-1" onclick="pick('style','${s}',this)">${s}</button>`).join('')}</div></div>
+    <div><label class="text-sm text-slate-400">Marque</label><input id="d-brand" class="inp" placeholder="Chouffe, 8.6, Pelforth…"></div>
+    <div><label class="text-sm text-slate-400">Note</label><div class="text-3xl" id="g-star">${[1,2,3,4,5].map(i=>`<span onclick="setStar(${i})" class="cursor-pointer">☆</span>`).join('')}</div></div>
+    <div><label class="text-sm text-slate-400">État d'ivresse</label><div class="flex flex-wrap gap-2" id="g-drunk">${DR.map((s,i)=>`<button class="chip !py-1" onclick="pick('drunk',${i},this)">${s}</button>`).join('')}</div></div>
+    <div><label class="text-sm text-slate-400">Photo</label><input id="d-photo" type="file" accept="image/*" capture="environment" class="inp"></div>
+    <div><label class="text-sm text-slate-400">Description</label><input id="d-desc" class="inp" maxlength="140" placeholder="Pinte offerte par le patron"></div>
+  </div></details>`);
+}
+function pick(k,v,el){ S.f[k]=v; [...el.parentElement.children].forEach(c=>c.classList.remove('sel')); el.classList.add('sel'); }
+function setStar(n){ S.f.rating = S.f.rating===n?0:n; [...$('g-star').children].forEach((s,i)=>s.textContent = i<S.f.rating?'⭐':'☆'); }
+function compress(file){
+  return new Promise((res,rej)=>{ const img=new Image(), url=URL.createObjectURL(file);
+    img.onload=()=>{ const k=Math.min(1,800/Math.max(img.width,img.height)), c=document.createElement('canvas'); c.width=img.width*k; c.height=img.height*k; c.getContext('2d').drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(url); c.toBlob(b=>b?res(b):rej(new Error('compress')),'image/jpeg',.75); };
+    img.onerror=rej; img.src=url; });
+}
+async function submitDrop(){
+  if(!S.f.qty) return toast('Choisis une quantité 🍺');
+  const btn=$('b-ok'); btn.disabled=true; btn.textContent='Envoi…';
+  try{
+    let photo_url=null; const file=$('d-photo')?.files[0];
+    if(file){ const blob=await compress(file), path=`${S.user.id}/${Date.now()}.jpg`; const up=await sb.storage.from('beer-photos').upload(path,blob,{contentType:'image/jpeg'}); if(up.error) throw up.error; photo_url=sb.storage.from('beer-photos').getPublicUrl(path).data.publicUrl; }
+    const c = map.getCenter(), pos = S.pos || {lat:c.lat,lng:c.lng}, v = id=>($(id)?.value||'').trim()||null;
+    const {error} = await sb.from('beer_drops').insert({user_id:S.user.id,qty_cl:S.f.qty,lat:pos.lat,lng:pos.lng,place:v('d-place'),style:S.f.style,brand:v('d-brand'),rating:S.f.rating||null,drunk:S.f.drunk,photo_url,description:v('d-desc')});
+    if(error) throw error;
+    closeSheet(); toast('Santé ! Drop validé 🍻'); await load(); if(S.tab==='map') map.setView([pos.lat,pos.lng],16);
+  }catch(e){ toast('Erreur : '+(e.message||e)); btn.disabled=false; btn.textContent='Valider le drop 🍺'; }
+}
+lucide.createIcons();
+</script>
+</body>
+</html>
