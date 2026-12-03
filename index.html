@@ -25,6 +25,7 @@ html,body{height:100%;margin:0;background:#0f172a;color:#e2e8f0;-webkit-tap-high
 .pin{font-size:26px;background:#0f172a;border:2px solid #f59e0b;border-radius:50%;width:44px;height:44px;display:flex;align-items:center;justify-content:center;position:relative;box-shadow:0 2px 8px #0008}
 .pin b{position:absolute;top:-6px;right:-6px;background:#f59e0b;color:#000;font-size:11px;border-radius:99px;padding:0 5px}
 .leaflet-container{background:#0f172a}
+.leaflet-tile-pane{filter:invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%)}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:110px;z-index:5000}
 </style>
 </head>
@@ -33,6 +34,10 @@ html,body{height:100%;margin:0;background:#0f172a;color:#e2e8f0;-webkit-tap-high
 // ====== CONFIG : renseigne tes clés Supabase ici ======
 const SUPABASE_URL = 'https://quakrzwfjdtrfaauiftz.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_NK9eHF0CRBRh_awLJpZJqw_7kcNwlWW';
+
+// Sandbox réservé à ton compte (laisser vide '' si tu veux désactiver totalement)
+const SANDBOX_USER_ID = 'BEER-6916';
+const SANDBOX_EMAIL = 'ewan.maurel@gmail.com';
 // ======================================================
 </script>
 
@@ -99,6 +104,13 @@ try {
   $('a-err').textContent = "Erreur config Supabase : " + (e.message || e);
 }
 
+function canUseSandbox(){
+  if (!S.user) return false;
+  if (SANDBOX_USER_ID && S.user.id === SANDBOX_USER_ID) return true;
+  if (SANDBOX_EMAIL && (S.user.email || '').toLowerCase() === SANDBOX_EMAIL.toLowerCase()) return true;
+  return false;
+}
+
 function swAuth(){
   mode = mode === 'login' ? 'signup' : 'login';
   $('a-pseudo').classList.toggle('hidden', mode === 'login');
@@ -111,7 +123,7 @@ function swAuth(){
 async function doAuth(){
   const errEl = $('a-err'), btn = $('a-go');
   errEl.textContent = '';
-  if (!sb) return errEl.textContent = "Client Supabase indisponible (vérifie la clé API ou la console).";
+  if (!sb) return errEl.textContent = "Client Supabase indisponible.";
 
   const email = $('a-mail').value.trim();
   const password = $('a-pass').value;
@@ -165,7 +177,8 @@ if (sb) {
 
 const col = s => COLS[[...String(s)].reduce((a,c)=>a+c.charCodeAt(0),0) % COLS.length];
 const pseudoOf = id => S.profiles[id]?.pseudo || '?';
-const avatar = (id, sz='w-10 h-10') => `<div class="${sz} rounded-full flex items-center justify-center font-bold text-white shrink-0" style="background:${col(pseudoOf(id))}">${esc(pseudoOf(id).slice(0,2).toUpperCase())}</div>`;
+const avatar = (id, sz='w-10 h-10', clickable=true) => `<div onclick="${clickable?`event.stopPropagation();showUser('${esc(id)}')`:''}" class="${sz} rounded-full flex items-center justify-center font-bold text-white shrink-0 ${clickable?'cursor-pointer':''}" style="background:${col(pseudoOf(id))}">${esc(pseudoOf(id).slice(0,2).toUpperCase())}</div>`;
+const userLink = id => `<button type="button" onclick="event.stopPropagation();showUser('${esc(id)}')" class="font-bold text-left hover:underline">${esc(pseudoOf(id))}</button>`;
 const ago = t => { const m = Math.max(0,Math.round((Date.now()-new Date(t))/6e4)); return m<1?"à l'instant":m<60?`il y a ${m} min`:m<1440?`il y a ${Math.round(m/60)} h`:`il y a ${Math.round(m/1440)} j`; };
 const hhmm = t => new Date(t).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
 const lit = cl => (cl/100).toFixed(2).replace(/\.?0+$/,'') + ' L';
@@ -187,6 +200,7 @@ function clusters(list){
 }
 const users = c => new Set(c.drops.map(d=>d.user_id));
 const placeName = c => c.drops.find(d=>d.place)?.place || 'ce spot';
+const topItems = (ds, f, n=5) => Object.entries(ds.reduce((o,d)=>{ const k=f(d); if(k) o[k]=(o[k]||0)+1; return o; },{})).sort((a,b)=>b[1]-a[1]).slice(0,n);
 
 async function init(){
   if(!map && window.L){
@@ -224,6 +238,42 @@ function back(){ stack.pop(); stack.length ? paint() : closeSheet(); }
 function paint(){ $('sheetc').innerHTML = `<div class="flex justify-between mb-3 text-slate-400">${stack.length>1?'<button type="button" onclick="back()">← Retour</button>':'<span></span>'}<button type="button" onclick="closeSheet()">✕</button></div>` + stack[stack.length-1](); $('sheet').classList.remove('hidden'); }
 function closeSheet(){ stack=[]; $('sheet').classList.add('hidden'); }
 
+// ---------- Profil d'un pote / stats ----------
+function userStatsHtml(userId){
+  const ds = S.drops.filter(d=>d.user_id===userId), cs = clusters(ds), nights = cs.length;
+  const fm = {}; ds.forEach(d=>{ const k = d.qty_cl>=100?'1 L':d.qty_cl+' cL'; fm[k]=(fm[k]||0)+1; });
+  const isMe = userId === S.user.id;
+  const isFriend = S.friends.includes(userId);
+  const p = S.profiles[userId] || {id:userId, pseudo:'?'};
+
+  return `<div class="space-y-3">
+    <div class="card flex items-center gap-3">
+      ${avatar(userId,'w-16 h-16 text-xl',false)}
+      <div class="flex-1 min-w-0">
+        <div class="text-xl font-bold truncate">${esc(pseudoOf(userId))}</div>
+        <div class="text-xs text-slate-400">${isMe ? 'C\'est toi' : isFriend ? '🍻 Ami' : 'Membre Beer Map'}${p.invite_code ? ' · '+esc(p.invite_code) : ''}</div>
+      </div>
+    </div>
+    <div class="grid grid-cols-3 gap-2">
+      <div class="card text-center"><div class="text-xl font-bold text-amber-400">${lit(vol(ds))}</div><div class="text-xs">Volume</div></div>
+      <div class="card text-center"><div class="text-xl font-bold text-amber-400">${ds.length}</div><div class="text-xs">Bières</div></div>
+      <div class="card text-center"><div class="text-xl font-bold text-amber-400">${nights}</div><div class="text-xs">Soirées</div></div>
+    </div>
+    ${bars('Formats favoris',Object.entries(fm).sort((a,b)=>b[1]-a[1]).slice(0,4))}
+    ${bars('Top styles',topItems(ds,d=>d.style,4))}
+    ${bars('Top spots',topItems(ds,d=>d.place&&d.place.trim(),4))}
+    <div class="card">
+      <h3 class="font-bold mb-2">Derniers drops (${ds.length})</h3>
+      <div class="space-y-2">${ds.slice(0,8).map(d=>beerRow(d,false)).join('') || '<p class="text-slate-500 text-sm">Aucun drop pour l\'instant</p>'}</div>
+    </div>
+  </div>`;
+}
+function showUser(userId){
+  if (!userId) return;
+  openSheet(()=>userStatsHtml(userId));
+}
+
+// ---------- Cheers ----------
 const cheersOf = id => S.cheers.filter(c=>c.drop_id===id);
 function cheerBtn(d){
   const cs = cheersOf(d.id), mine = cs.some(c=>c.user_id===S.user.id);
@@ -236,19 +286,156 @@ async function cheer(id){
   if(stack.length) paint(); render();
 }
 
+// ---------- Modifier & Supprimer un drop ----------
+function ownerActions(d){
+  if (!d || d.user_id !== S.user.id) return '';
+  return `<div class="flex gap-2 mt-3 pt-2 border-t border-slate-800">
+    <button type="button" onclick="event.stopPropagation();openEditDrop('${d.id}')" class="chip !py-1.5 !text-xs flex-1 text-center">✏️ Modifier</button>
+    <button type="button" onclick="event.stopPropagation();deleteDrop('${d.id}')" class="chip !py-1.5 !text-xs !bg-red-950 !text-red-300 border border-red-800 flex-1 text-center">🗑️ Supprimer</button>
+  </div>`;
+}
+
+function openEditDrop(id){
+  const d = byId(id);
+  if (!d || d.user_id !== S.user.id) return;
+  S.f = {
+    editId: d.id,
+    qty: d.qty_cl,
+    style: d.style || null,
+    drunk: d.drunk ?? null,
+    rating: d.rating || 0,
+    removePhoto: false
+  };
+  const places = [...new Set(S.drops.map(x=>x.place&&x.place.trim()).filter(Boolean))];
+  openSheet(()=>`<h2 class="text-xl font-bold mb-3">Modifier le drop ✏️</h2>
+    <div class="space-y-3">
+      <div>
+        <label class="text-sm text-slate-400">Quantité (cL)</label>
+        <div class="grid grid-cols-4 gap-2 my-2" id="e-qty">${[25,33,50,100].map(q=>`<button type="button" class="chip !py-2.5 text-center ${S.f.qty===q?'sel':''}" onclick="pick('qty',${q},this);$('e-qty-c').value=${q}">${q===100?'1 L':q+' cL'}</button>`).join('')}</div>
+        <input id="e-qty-c" type="number" min="1" class="inp" value="${esc(S.f.qty||'')}" placeholder="Quantité en cL" oninput="S.f.qty=+this.value||null;document.querySelectorAll('#e-qty .chip').forEach(c=>c.classList.remove('sel'))">
+      </div>
+      <div>
+        <label class="text-sm text-slate-400">Lieu</label>
+        <input id="e-place" list="e-pl" class="inp" value="${esc(d.place||'')}" placeholder="Chez Tonton, Bar le Central…">
+        <datalist id="e-pl">${places.map(p=>`<option value="${esc(p)}">`).join('')}</datalist>
+      </div>
+      <div>
+        <label class="text-sm text-slate-400">Style</label>
+        <div class="flex flex-wrap gap-2 mt-1" id="e-style">${STYLES.map(s=>`<button type="button" class="chip !py-1 ${S.f.style===s?'sel':''}" onclick="pick('style','${s}',this)">${s}</button>`).join('')}</div>
+      </div>
+      <div>
+        <label class="text-sm text-slate-400">Marque</label>
+        <input id="e-brand" class="inp" value="${esc(d.brand||'')}" placeholder="Chouffe, 8.6, Pelforth…">
+      </div>
+      <div>
+        <label class="text-sm text-slate-400">Note</label>
+        <div class="text-3xl" id="e-star">${[1,2,3,4,5].map(i=>`<span onclick="setEditStar(${i})" class="cursor-pointer">${i<=S.f.rating?'⭐':'☆'}</span>`).join('')}</div>
+      </div>
+      <div>
+        <label class="text-sm text-slate-400">État d'ivresse</label>
+        <div class="flex flex-wrap gap-2 mt-1" id="e-drunk">${DR.map((s,i)=>`<button type="button" class="chip !py-1 ${S.f.drunk===i?'sel':''}" onclick="pick('drunk',${i},this)">${s}</button>`).join('')}</div>
+      </div>
+      <div>
+        <label class="text-sm text-slate-400">Photo</label>
+        ${d.photo_url && !S.f.removePhoto ? `<div class="my-2 space-y-2"><img src="${esc(d.photo_url)}" class="w-full rounded-xl max-h-48 object-cover"><button type="button" class="chip !py-1 !text-xs !bg-red-950 !text-red-300" onclick="S.f.removePhoto=true;paint()">Retirer la photo actuelle</button></div>` : ''}
+        <input id="e-photo" type="file" accept="image/*" capture="environment" class="inp mt-1">
+      </div>
+      <div>
+        <label class="text-sm text-slate-400">Description</label>
+        <input id="e-desc" class="inp" maxlength="140" value="${esc(d.description||'')}" placeholder="Pinte offerte par le patron">
+      </div>
+      <button type="button" id="e-ok" onclick="saveEditDrop('${d.id}')" class="w-full bg-amber-500 text-black font-extrabold rounded-xl p-3.5 text-base">Enregistrer les modifications</button>
+    </div>`);
+}
+
+function setEditStar(n){
+  S.f.rating = S.f.rating===n?0:n;
+  [...$('e-star').children].forEach((s,i)=>s.textContent = i<S.f.rating?'⭐':'☆');
+}
+
+async function saveEditDrop(id){
+  const d = byId(id);
+  if (!d || d.user_id !== S.user.id) return;
+  if (!S.f.qty || S.f.qty <= 0) return toast('Choisis une quantité valide 🍺');
+  const btn = $('e-ok'); btn.disabled = true; btn.textContent = 'Enregistrement…';
+  try {
+    let photo_url = S.f.removePhoto ? null : d.photo_url;
+    const file = $('e-photo')?.files[0];
+    if (file) {
+      const blob = await compress(file);
+      const path = `${S.user.id}/${Date.now()}.jpg`;
+      const up = await sb.storage.from('beer-photos').upload(path, blob, { contentType: 'image/jpeg' });
+      if (up.error) throw up.error;
+      photo_url = sb.storage.from('beer-photos').getPublicUrl(path).data.publicUrl;
+    }
+    const v = idInput => ($(idInput)?.value || '').trim() || null;
+    const payload = {
+      qty_cl: S.f.qty,
+      place: v('e-place'),
+      style: S.f.style,
+      brand: v('e-brand'),
+      rating: S.f.rating || null,
+      drunk: S.f.drunk,
+      photo_url,
+      description: v('e-desc')
+    };
+    const { error } = await sb.from('beer_drops').update(payload).eq('id', id).eq('user_id', S.user.id);
+    if (error) throw error;
+    toast('Drop mis à jour ✏️');
+    closeSheet();
+    await load();
+  } catch (e) {
+    toast('Erreur : ' + (e.message || e));
+    btn.disabled = false;
+    btn.textContent = 'Enregistrer les modifications';
+  }
+}
+
+async function deleteDrop(id){
+  const d = byId(id);
+  if (!d || d.user_id !== S.user.id) return;
+  if (!confirm('Supprimer ce drop de bière ?')) return;
+  try {
+    await sb.from('cheers').delete().eq('drop_id', id);
+    const { error } = await sb.from('beer_drops').delete().eq('id', id).eq('user_id', S.user.id);
+    if (error) throw error;
+    if (d.photo_url && d.photo_url.includes('/beer-photos/')) {
+      const relPath = d.photo_url.split('/beer-photos/')[1]?.split('?')[0];
+      if (relPath) await sb.storage.from('beer-photos').remove([decodeURIComponent(relPath)]);
+    }
+    toast('Drop supprimé 🗑️');
+    closeSheet();
+    await load();
+  } catch (e) {
+    toast('Erreur : ' + (e.message || e));
+  }
+}
+
+// ---------- Cards ----------
 const stars = n => n ? '⭐'.repeat(n) : '';
 function beerFull(d){
   if(!d) return '';
-  return `<div class="space-y-2"><div class="flex items-center gap-3">${avatar(d.user_id)}<div><div class="font-bold">${esc(pseudoOf(d.user_id))}</div><div class="text-xs text-slate-400">${ago(d.created_at)} · ${hhmm(d.created_at)}</div></div></div>
-  ${d.photo_url?`<img src="${esc(d.photo_url)}" class="w-full rounded-xl max-h-72 object-cover">`:''}
-  <div class="text-lg font-bold">🍺 ${d.qty_cl} cL ${d.brand?'· '+esc(d.brand):''} ${d.style?`<span class="text-sm text-amber-400">${esc(d.style)}</span>`:''}</div>
-  <div>${stars(d.rating)} ${d.drunk!=null?`<span class="chip !py-1 !text-xs">${DR[d.drunk]}</span>`:''}</div>
-  ${d.place?`<div>📍 ${esc(d.place)}</div>`:''}${d.lat!=null?`<div class="text-xs text-slate-500">${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}</div>`:''}
-  ${d.description?`<p class="text-slate-300">${esc(d.description)}</p>`:''}${cheerBtn(d)}</div>`;
+  return `<div class="space-y-2">
+    <div class="flex items-center gap-3">${avatar(d.user_id)}<div>${userLink(d.user_id)}<div class="text-xs text-slate-400">${ago(d.created_at)} · ${hhmm(d.created_at)}</div></div></div>
+    ${d.photo_url?`<img src="${esc(d.photo_url)}" class="w-full rounded-xl max-h-72 object-cover">`:''}
+    <div class="text-lg font-bold">🍺 ${d.qty_cl} cL ${d.brand?'· '+esc(d.brand):''} ${d.style?`<span class="text-sm text-amber-400">${esc(d.style)}</span>`:''}</div>
+    <div>${stars(d.rating)} ${d.drunk!=null?`<span class="chip !py-1 !text-xs">${DR[d.drunk]}</span>`:''}</div>
+    ${d.place?`<div>📍 ${esc(d.place)}</div>`:''}${d.lat!=null?`<div class="text-xs text-slate-500">${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}</div>`:''}
+    ${d.description?`<p class="text-slate-300">${esc(d.description)}</p>`:''}
+    ${cheerBtn(d)}
+    ${ownerActions(d)}
+  </div>`;
 }
 const showBeer = id => openSheet(()=>beerFull(byId(id)));
 function beerRow(d, who){
-  return `<div class="card flex items-center gap-3 cursor-pointer" onclick="showBeer('${d.id}')"><div class="text-xs text-slate-400 w-12">${hhmm(d.created_at)}</div><div class="flex-1 min-w-0"><div class="font-semibold truncate">${who?esc(pseudoOf(d.user_id))+' · ':''}${d.qty_cl} cL ${d.brand?esc(d.brand):''} ${d.style?'· '+esc(d.style):''}</div><div class="text-xs text-slate-400">${stars(d.rating)} ${d.drunk!=null?DR[d.drunk]:''}</div></div><div>${cheersOf(d.id).length?'🍻'+cheersOf(d.id).length:''}</div></div>`;
+  return `<div class="card flex items-center gap-3 cursor-pointer" onclick="showBeer('${d.id}')">
+    <div class="text-xs text-slate-400 w-12">${hhmm(d.created_at)}</div>
+    <div class="flex-1 min-w-0">
+      <div class="font-semibold truncate">${who?esc(pseudoOf(d.user_id))+' · ':''}${d.qty_cl} cL ${d.brand?esc(d.brand):''} ${d.style?'· '+esc(d.style):''}</div>
+      <div class="text-xs text-slate-400">${stars(d.rating)} ${d.drunk!=null?DR[d.drunk]:''}</div>
+    </div>
+    <div>${cheersOf(d.id).length?'🍻'+cheersOf(d.id).length:''}</div>
+  </div>`;
 }
 function clSheet(c){
   const us = [...users(c)], party = us.length>1;
@@ -257,7 +444,7 @@ function clSheet(c){
   let h = `<h2 class="text-xl font-bold mb-1">${party?'Soirée collective 🎉':'Récap de la session 🍻'}</h2><div class="text-slate-400 mb-3">📍 ${esc(placeName(c))}</div>
   <div class="grid grid-cols-2 gap-2 mb-3"><div class="card text-center"><div class="text-2xl font-bold text-amber-400">${lit(vol(ds))}</div><div class="text-xs">Volume total</div></div><div class="card text-center"><div class="text-2xl font-bold text-amber-400">${ds.length}</div><div class="text-xs">Bières</div></div></div>`;
   if(party){
-    h += `<h3 class="font-bold mb-2">Classement</h3>` + us.map(u=>({u,l:ds.filter(d=>d.user_id===u)})).sort((a,b)=>vol(b.l)-vol(a.l)).map((x,i)=>`<div class="mb-3"><div class="flex items-center gap-2 mb-1">${['🥇','🥈','🥉'][i]||''}${avatar(x.u,'w-8 h-8')}<b>${esc(pseudoOf(x.u))}</b> : ${x.l.length} bière${x.l.length>1?'s':''} / ${lit(vol(x.l))}</div><div class="space-y-1">${x.l.map(d=>beerRow(d)).join('')}</div></div>`).join('');
+    h += `<h3 class="font-bold mb-2">Classement</h3>` + us.map(u=>({u,l:ds.filter(d=>d.user_id===u)})).sort((a,b)=>vol(b.l)-vol(a.l)).map((x,i)=>`<div class="mb-3"><div class="flex items-center gap-2 mb-1">${['🥇','🥈','🥉'][i]||''}${avatar(x.u,'w-8 h-8')}${userLink(x.u)} : ${x.l.length} bière${x.l.length>1?'s':''} / ${lit(vol(x.l))}</div><div class="space-y-1">${x.l.map(d=>beerRow(d)).join('')}</div></div>`).join('');
   } else {
     if(dr) h += `<div class="card mb-3 text-sm">État d'ivresse : ${dr}</div>`;
     h += `<div class="space-y-1">${ds.map(d=>beerRow(d)).join('')}</div>`;
@@ -266,6 +453,7 @@ function clSheet(c){
 }
 const showCl = i => openSheet(()=>clSheet(S.cl[i]));
 
+// ---------- Map ----------
 function visible(){
   return S.drops.filter(d => S.filter==='me' ? d.user_id===S.user.id : S.filter==='tonight' ? Date.now()-new Date(d.created_at) < 432e5 : true);
 }
@@ -280,20 +468,26 @@ function renderMap(){
   });
 }
 
+// ---------- Feed ----------
 function renderFeed(){
   S.cl = clusters(S.drops).filter(c=>c.drops.length>1).sort((a,b)=>new Date(b.drops.at(-1).created_at)-new Date(a.drops.at(-1).created_at));
   const banners = S.cl.slice(0,5).map((c,i)=>`<div class="card border border-amber-500 cursor-pointer" onclick="showCl(${i})">🔥 <b>Soirée chez ${esc(placeName(c))}</b> — ${c.drops.length} bières · ${users(c).size} pers. · ${lit(vol(c.drops))}</div>`).join('');
-  const cards = S.drops.slice(0,100).map(d=>`<div class="card"><div class="flex items-center gap-3">${avatar(d.user_id)}<div class="flex-1"><b>${esc(pseudoOf(d.user_id))}</b><div class="text-xs text-slate-400">${ago(d.created_at)}${d.place?' · 📍 '+esc(d.place):''}</div></div>${d.drunk!=null?`<span class="chip !py-1 !text-xs">${DR[d.drunk]}</span>`:''}</div>
-  <div class="mt-2 font-semibold">🍺 ${d.qty_cl} cL ${d.brand?'· '+esc(d.brand):''} ${d.style?`<span class="text-amber-400 text-sm">${esc(d.style)}</span>`:''} ${stars(d.rating)}</div>
-  ${d.photo_url?`<img src="${esc(d.photo_url)}" loading="lazy" class="w-full rounded-xl mt-2 max-h-72 object-cover">`:''}${d.description?`<p class="text-slate-300 mt-1">${esc(d.description)}</p>`:''}${cheerBtn(d)}</div>`).join('');
+  const cards = S.drops.slice(0,100).map(d=>`<div class="card">
+    <div class="flex items-center gap-3">${avatar(d.user_id)}<div class="flex-1">${userLink(d.user_id)}<div class="text-xs text-slate-400">${ago(d.created_at)}${d.place?' · 📍 '+esc(d.place):''}</div></div>${d.drunk!=null?`<span class="chip !py-1 !text-xs">${DR[d.drunk]}</span>`:''}</div>
+    <div class="mt-2 font-semibold">🍺 ${d.qty_cl} cL ${d.brand?'· '+esc(d.brand):''} ${d.style?`<span class="text-amber-400 text-sm">${esc(d.style)}</span>`:''} ${stars(d.rating)}</div>
+    ${d.photo_url?`<img src="${esc(d.photo_url)}" loading="lazy" class="w-full rounded-xl mt-2 max-h-72 object-cover">`:''}
+    ${d.description?`<p class="text-slate-300 mt-1">${esc(d.description)}</p>`:''}
+    ${cheerBtn(d)}
+    ${ownerActions(d)}
+  </div>`).join('');
   $('v-feed').innerHTML = `<h1 class="text-xl font-bold">Feed</h1>${banners}${cards || '<p class="text-slate-400 text-center mt-10">Aucun drop pour le moment. Lance le premier ! 🍺</p>'}<div class="h-24"></div>`;
 }
 
+// ---------- Stats ----------
 function bars(title, entries, unit=''){
   const mx = Math.max(1,...entries.map(e=>e[1]));
   return `<div class="card"><h3 class="font-bold mb-2">${title}</h3>${entries.length?entries.map(([k,v])=>`<div class="mb-2"><div class="flex justify-between text-sm"><span>${esc(k)}</span><span>${v}${unit}</span></div><div class="h-2 bg-slate-900 rounded"><div class="h-2 bg-amber-500 rounded" style="width:${v/mx*100}%"></div></div></div>`).join(''):'<p class="text-slate-500 text-sm">Pas encore de données</p>'}</div>`;
 }
-const topItems = (ds, f, n=5) => Object.entries(ds.reduce((o,d)=>{ const k=f(d); if(k) o[k]=(o[k]||0)+1; return o; },{})).sort((a,b)=>b[1]-a[1]).slice(0,n);
 function renderStats(){
   const ds = S.drops.filter(d=>d.user_id===S.user.id), cs = clusters(ds), nights = cs.length;
   const fm = {}; ds.forEach(d=>{ const k = d.qty_cl>=100?'1 L':d.qty_cl+' cL'; fm[k]=(fm[k]||0)+1; });
@@ -303,14 +497,19 @@ function renderStats(){
   ${bars('Formats',Object.entries(fm).sort((a,b)=>b[1]-a[1]))}${bars('Top styles',topItems(ds,d=>d.style))}${bars('Top marques',topItems(ds,d=>d.brand&&d.brand.trim()))}${bars('Top spots',topItems(ds,d=>d.place&&d.place.trim()))}${bars('Ivresse moyenne par soirée (0-4)',hist)}<div class="h-24"></div>`;
 }
 
+// ---------- Profil ----------
 function renderProfile(){
   const ds = S.drops.filter(d=>d.user_id===S.user.id), p = S.me;
-  $('v-profile').innerHTML = `<div class="card text-center space-y-2">${avatar(p.id||S.user.id,'w-20 h-20 mx-auto text-2xl')}<div class="text-xl font-bold">${esc(p.pseudo)}</div>
+  const sandboxHtml = canUseSandbox() ? `
+    <details class="card"><summary class="font-bold cursor-pointer">🛠️ Mode Test / Sandbox (Toi uniquement)</summary><div class="space-y-2 mt-3"><p class="text-xs text-slate-400">Génère des données de test autour de ta position (marquées is_test).</p><button type="button" class="chip w-full" onclick="genTest()">Générer les données de test</button><button type="button" class="chip w-full !bg-red-600" onclick="delTest()">Supprimer toutes les données de test</button></div></details>
+  ` : '';
+
+  $('v-profile').innerHTML = `<div class="card text-center space-y-2">${avatar(p.id||S.user.id,'w-20 h-20 mx-auto text-2xl',false)}<div class="text-xl font-bold">${esc(p.pseudo)}</div>
   <button type="button" class="chip" onclick="navigator.clipboard.writeText('${esc(p.invite_code)}').then(()=>toast('Code copié !'))">${esc(p.invite_code)} 📋</button>
   <div class="text-sm text-slate-400">${ds.length} bières · ${lit(vol(ds))} · ${clusters(ds).length} soirées</div></div>
   <div class="card space-y-2"><h3 class="font-bold">Ajouter un ami</h3><div class="flex gap-2"><input id="fr-q" class="inp" placeholder="Pseudo exact ou BEER-1234"><button type="button" class="chip sel" onclick="addFriend()">Ajouter</button></div></div>
-  <div class="card"><h3 class="font-bold mb-2">Mes amis (${S.friends.length})</h3>${S.friends.map(id=>`<div class="flex items-center gap-2 mb-2">${avatar(id,'w-8 h-8')}${esc(pseudoOf(id))}${S.profiles[id]?.is_test?' <span class="text-xs text-slate-500">(test)</span>':''}</div>`).join('') || "<p class=\"text-slate-500 text-sm\">Aucun ami pour l'instant</p>"}</div>
-  <details class="card"><summary class="font-bold cursor-pointer">🛠️ Mode Test / Sandbox</summary><div class="space-y-2 mt-3"><p class="text-xs text-slate-400">Génère des données de test autour de ta position (marquées is_test).</p><button type="button" class="chip w-full" onclick="genTest()">Générer les données de test</button><button type="button" class="chip w-full !bg-red-600" onclick="delTest()">Supprimer toutes les données de test</button></div></details>
+  <div class="card"><h3 class="font-bold mb-2">Mes amis (${S.friends.length})</h3>${S.friends.map(id=>`<div onclick="showUser('${esc(id)}')" class="flex items-center gap-2 mb-2 p-1.5 rounded-xl hover:bg-slate-900/60 cursor-pointer">${avatar(id,'w-8 h-8',false)}<span class="flex-1 font-medium">${esc(pseudoOf(id))}</span><span class="text-xs text-amber-400">Stats →</span>${S.profiles[id]?.is_test?' <span class="text-xs text-slate-500">(test)</span>':''}</div>`).join('') || "<p class=\"text-slate-500 text-sm\">Aucun ami pour l'instant</p>"}</div>
+  ${sandboxHtml}
   <button type="button" class="chip w-full" onclick="sb.auth.signOut()">Déconnexion</button>
   <p class="text-xs text-slate-500 text-center px-4 pb-28">🍃 L'abus d'alcool est dangereux pour la santé, à consommer avec modération. Ne conduis jamais après avoir bu, et veille sur tes potes. Interdit aux moins de 18 ans.</p>`;
 }
@@ -320,6 +519,7 @@ async function addFriend(){
   if(data==='OK') load();
 }
 async function genTest(){
+  if (!canUseSandbox()) return toast('Sandbox réservé à l\'admin');
   const pos = S.pos || (()=>{ const c=map.getCenter(); return {lat:c.lat,lng:c.lng}; })();
   const rnd = () => Math.floor(Math.random()*9000+1000);
   const fk = ['Lucas','Tom'].map(n=>({id:crypto.randomUUID(),pseudo:'Test'+n+rnd(),invite_code:'TEST-'+rnd()+Math.floor(Math.random()*99),is_test:true}));
@@ -336,11 +536,13 @@ async function genTest(){
   r = await sb.from('beer_drops').insert(rows); toast(r.error?r.error.message:'Données de test créées 🧪'); await load();
 }
 async function delTest(){
+  if (!canUseSandbox()) return toast('Sandbox réservé à l\'admin');
   if(!confirm('Supprimer toutes les données de test ?')) return;
   await sb.from('beer_drops').delete().eq('is_test',true); await sb.from('friendships').delete().eq('is_test',true); await sb.from('profiles').delete().eq('is_test',true);
   toast('Données de test supprimées 🧹'); await load();
 }
 
+// ---------- Drop ----------
 function openDrop(){
   S.f = {qty:null,style:null,drunk:null,rating:0}; stack=[];
   navigator.geolocation?.getCurrentPosition(p=>{ S.pos={lat:p.coords.latitude,lng:p.coords.longitude}; },()=>{},{enableHighAccuracy:true});
