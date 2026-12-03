@@ -36,8 +36,8 @@ const SUPABASE_URL = 'https://quakrzwfjdtrfaauiftz.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_NK9eHF0CRBRh_awLJpZJqw_7kcNwlWW';
 
 // Sandbox réservé à ton compte (laisser vide '' si tu veux désactiver totalement)
-const SANDBOX_USER_ID = 'BEER-6916';
-const SANDBOX_EMAIL = 'ewan.maurel@gmail.com';
+const SANDBOX_USER_ID = '';
+const SANDBOX_EMAIL = '';
 // ======================================================
 </script>
 
@@ -74,7 +74,7 @@ const SANDBOX_EMAIL = 'ewan.maurel@gmail.com';
   <button type="button" class="tb flex-1 py-3 flex flex-col items-center text-xs" data-t="map" onclick="setTab('map')"><i data-lucide="map"></i>Carte</button>
   <button type="button" class="tb flex-1 py-3 flex flex-col items-center text-xs" data-t="feed" onclick="setTab('feed')"><i data-lucide="beer"></i>Feed</button>
   <button type="button" class="tb flex-1 py-3 flex flex-col items-center text-xs" data-t="stats" onclick="setTab('stats')"><i data-lucide="bar-chart-3"></i>Stats</button>
-  <button type="button" class="tb flex-1 py-3 flex flex-col items-center text-xs" data-t="profile" onclick="setTab('profile')"><i data-lucide="user"></i>Profil</button>
+  <button type="button" class="tb flex-1 py-3 flex flex-col items-center text-xs relative" data-t="profile" onclick="setTab('profile')"><i data-lucide="user"></i><span>Profil<span id="fr-badge" class="hidden ml-1 px-1.5 py-0.2 rounded-full bg-amber-500 text-black font-bold text-[10px]">0</span></span></button>
 </nav>
 
 <div id="sheet" class="hidden fixed inset-0 z-[5000]">
@@ -91,7 +91,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const DR = ['😇 Sobre','🙂 Pompette','🤪 Bien entamé','🥴 Bourré','💀 Légendaire'];
 const STYLES = ['Blonde','IPA','Blanche','Ambrée','Brune','Stout','Sour','Pils','Cidre/Autre'];
 const COLS = ['#ef4444','#f97316','#eab308','#22c55e','#06b6d4','#6366f1','#d946ef','#ec4899'];
-const S = {user:null,me:null,profiles:{},friends:[],drops:[],cheers:[],filter:'all',tab:'map',pos:null,f:{},cl:[]};
+const S = {user:null,me:null,profiles:{},friends:[],incomingReq:[],outgoingReq:[],drops:[],cheers:[],filter:'all',tab:'map',pos:null,f:{},cl:[]};
 let sb = null, map = null, layer = null, stack = [], mode = 'login';
 
 try {
@@ -212,13 +212,35 @@ async function init(){
   await load(); setTab(S.tab);
 }
 async function load(){
+  const meId = S.user.id;
   const [p,f,d,c] = await Promise.all([
-    sb.from('profiles').select('*'), sb.from('friendships').select('friend_id'),
-    sb.from('beer_drops').select('*').order('created_at',{ascending:false}).limit(1500), sb.from('cheers').select('*')]);
+    sb.from('profiles').select('*'),
+    sb.from('friendships').select('*').or(`user_id.eq.${meId},friend_id.eq.${meId}`),
+    sb.from('beer_drops').select('*').order('created_at',{ascending:false}).limit(1500),
+    sb.from('cheers').select('*')
+  ]);
   S.profiles = Object.fromEntries((p.data||[]).map(x=>[x.id,x]));
-  S.me = S.profiles[S.user.id] || {pseudo:S.user.user_metadata?.pseudo || 'Moi',invite_code:'...'};
-  S.friends = (f.data||[]).map(x=>x.friend_id);
-  S.drops = d.data||[]; S.cheers = c.data||[];
+  S.me = S.profiles[meId] || {pseudo:S.user.user_metadata?.pseudo || 'Moi',invite_code:'...'};
+
+  const rels = f.data || [];
+  S.friends = [...new Set(
+    rels.filter(r => r.user_id === meId && r.status === 'accepted').map(r => r.friend_id)
+  )];
+  S.incomingReq = [...new Set(
+    rels.filter(r => r.friend_id === meId && r.status === 'pending').map(r => r.user_id)
+  )];
+  S.outgoingReq = [...new Set(
+    rels.filter(r => r.user_id === meId && r.status === 'pending').map(r => r.friend_id)
+  )];
+
+  const badge = $('fr-badge');
+  if (badge) {
+    badge.textContent = S.incomingReq.length;
+    badge.classList.toggle('hidden', S.incomingReq.length === 0);
+  }
+
+  S.drops = d.data||[];
+  S.cheers = c.data||[];
   render();
 }
 
@@ -497,27 +519,101 @@ function renderStats(){
   ${bars('Formats',Object.entries(fm).sort((a,b)=>b[1]-a[1]))}${bars('Top styles',topItems(ds,d=>d.style))}${bars('Top marques',topItems(ds,d=>d.brand&&d.brand.trim()))}${bars('Top spots',topItems(ds,d=>d.place&&d.place.trim()))}${bars('Ivresse moyenne par soirée (0-4)',hist)}<div class="h-24"></div>`;
 }
 
-// ---------- Profil ----------
+// ---------- Profil & Amis ----------
 function renderProfile(){
   const ds = S.drops.filter(d=>d.user_id===S.user.id), p = S.me;
   const sandboxHtml = canUseSandbox() ? `
     <details class="card"><summary class="font-bold cursor-pointer">🛠️ Mode Test / Sandbox (Toi uniquement)</summary><div class="space-y-2 mt-3"><p class="text-xs text-slate-400">Génère des données de test autour de ta position (marquées is_test).</p><button type="button" class="chip w-full" onclick="genTest()">Générer les données de test</button><button type="button" class="chip w-full !bg-red-600" onclick="delTest()">Supprimer toutes les données de test</button></div></details>
   ` : '';
 
+  const incomingHtml = S.incomingReq.length ? `
+    <div class="card border border-amber-500/70 space-y-2">
+      <h3 class="font-bold text-amber-400">Demandes d'amis reçues (${S.incomingReq.length})</h3>
+      ${S.incomingReq.map(id=>`
+        <div class="flex items-center justify-between gap-2 py-1">
+          <div onclick="showUser('${esc(id)}')" class="flex items-center gap-2 min-w-0 cursor-pointer">
+            ${avatar(id,'w-8 h-8',false)}
+            <span class="font-medium truncate">${esc(pseudoOf(id))}</span>
+          </div>
+          <div class="flex gap-1.5 shrink-0">
+            <button type="button" onclick="acceptReq('${esc(id)}')" class="chip sel !py-1 !px-3 !text-xs">Confirmer</button>
+            <button type="button" onclick="declineReq('${esc(id)}')" class="chip !py-1 !px-3 !text-xs !bg-slate-800 text-slate-300">Refuser</button>
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  ` : '';
+
+  const outgoingHtml = S.outgoingReq.length ? `
+    <div class="card space-y-2">
+      <h3 class="font-bold text-sm text-slate-400">Demandes envoyées (${S.outgoingReq.length})</h3>
+      ${S.outgoingReq.map(id=>`
+        <div class="flex items-center justify-between gap-2 py-1 text-sm">
+          <div class="flex items-center gap-2 min-w-0">
+            ${avatar(id,'w-7 h-7',false)}
+            <span class="truncate">${esc(pseudoOf(id))}</span>
+          </div>
+          <span class="text-xs text-slate-400">En attente…</span>
+        </div>
+      `).join('')}
+    </div>
+  ` : '';
+
   $('v-profile').innerHTML = `<div class="card text-center space-y-2">${avatar(p.id||S.user.id,'w-20 h-20 mx-auto text-2xl',false)}<div class="text-xl font-bold">${esc(p.pseudo)}</div>
   <button type="button" class="chip" onclick="navigator.clipboard.writeText('${esc(p.invite_code)}').then(()=>toast('Code copié !'))">${esc(p.invite_code)} 📋</button>
   <div class="text-sm text-slate-400">${ds.length} bières · ${lit(vol(ds))} · ${clusters(ds).length} soirées</div></div>
-  <div class="card space-y-2"><h3 class="font-bold">Ajouter un ami</h3><div class="flex gap-2"><input id="fr-q" class="inp" placeholder="Pseudo exact ou BEER-1234"><button type="button" class="chip sel" onclick="addFriend()">Ajouter</button></div></div>
-  <div class="card"><h3 class="font-bold mb-2">Mes amis (${S.friends.length})</h3>${S.friends.map(id=>`<div onclick="showUser('${esc(id)}')" class="flex items-center gap-2 mb-2 p-1.5 rounded-xl hover:bg-slate-900/60 cursor-pointer">${avatar(id,'w-8 h-8',false)}<span class="flex-1 font-medium">${esc(pseudoOf(id))}</span><span class="text-xs text-amber-400">Stats →</span>${S.profiles[id]?.is_test?' <span class="text-xs text-slate-500">(test)</span>':''}</div>`).join('') || "<p class=\"text-slate-500 text-sm\">Aucun ami pour l'instant</p>"}</div>
+  ${incomingHtml}
+  <div class="card space-y-2"><h3 class="font-bold">Ajouter un ami</h3><div class="flex gap-2"><input id="fr-q" class="inp" placeholder="Pseudo exact ou BEER-1234"><button type="button" class="chip sel" onclick="addFriend()">Envoyer</button></div></div>
+  ${outgoingHtml}
+  <div class="card"><h3 class="font-bold mb-2">Mes amis (${S.friends.length})</h3>${S.friends.map(id=>`
+    <div class="flex items-center justify-between gap-2 mb-2 p-1.5 rounded-xl hover:bg-slate-900/60">
+      <div onclick="showUser('${esc(id)}')" class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+        ${avatar(id,'w-8 h-8',false)}
+        <span class="font-medium truncate">${esc(pseudoOf(id))}</span>
+        ${S.profiles[id]?.is_test?'<span class="text-xs text-slate-500">(test)</span>':''}
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" onclick="showUser('${esc(id)}')" class="text-xs text-amber-400">Stats</button>
+        <button type="button" onclick="removeFriend('${esc(id)}')" class="chip !py-1 !px-2.5 !text-xs !bg-red-950 !text-red-300 border border-red-800">Supprimer</button>
+      </div>
+    </div>
+  `).join('') || '<p class="text-slate-500 text-sm">Aucun ami pour l\'instant</p>'}</div>
   ${sandboxHtml}
   <button type="button" class="chip w-full" onclick="sb.auth.signOut()">Déconnexion</button>
   <p class="text-xs text-slate-500 text-center px-4 pb-28">🍃 L'abus d'alcool est dangereux pour la santé, à consommer avec modération. Ne conduis jamais après avoir bu, et veille sur tes potes. Interdit aux moins de 18 ans.</p>`;
 }
+
 async function addFriend(){
   const q = $('fr-q').value.trim(); if(!q) return;
-  const {data,error} = await sb.rpc('add_friend',{q}); toast(error?error.message:data==='OK'?'Ami ajouté ! 🍻':data);
-  if(data==='OK') load();
+  const {data,error} = await sb.rpc('send_friend_request',{q});
+  if(error) return toast(error.message);
+  if(data === 'PENDING'){ toast('Demande d\'ami envoyée 📩'); $('fr-q').value = ''; await load(); }
+  else if(data === 'ACCEPTED'){ toast('Ami ajouté ! 🍻'); $('fr-q').value = ''; await load(); }
+  else { toast(data || 'Erreur'); }
 }
+
+async function acceptReq(requesterId){
+  const {data,error} = await sb.rpc('accept_friend_request',{requester_id:requesterId});
+  if(error) return toast(error.message);
+  toast(data === 'OK' ? 'Demande acceptée ! 🍻' : data);
+  await load();
+}
+
+async function declineReq(requesterId){
+  const {data,error} = await sb.rpc('decline_friend_request',{requester_id:requesterId});
+  if(error) return toast(error.message);
+  toast(data === 'OK' ? 'Demande refusée' : data);
+  await load();
+}
+
+async function removeFriend(targetId){
+  if(!confirm(`Retirer ${pseudoOf(targetId)} de tes amis ?`)) return;
+  const {data,error} = await sb.rpc('remove_friend',{target_id:targetId});
+  if(error) return toast(error.message);
+  toast(data === 'OK' ? 'Ami supprimé' : data);
+  await load();
+}
+
 async function genTest(){
   if (!canUseSandbox()) return toast('Sandbox réservé à l\'admin');
   const pos = S.pos || (()=>{ const c=map.getCenter(); return {lat:c.lat,lng:c.lng}; })();
@@ -525,7 +621,7 @@ async function genTest(){
   const fk = ['Lucas','Tom'].map(n=>({id:crypto.randomUUID(),pseudo:'Test'+n+rnd(),invite_code:'TEST-'+rnd()+Math.floor(Math.random()*99),is_test:true}));
   let r = await sb.from('profiles').insert(fk); if(r.error) return toast(r.error.message);
   const me = S.user.id, now = Date.now();
-  await sb.from('friendships').insert(fk.flatMap(f=>[{user_id:me,friend_id:f.id,is_test:true},{user_id:f.id,friend_id:me,is_test:true}]));
+  await sb.from('friendships').insert(fk.flatMap(f=>[{user_id:me,friend_id:f.id,status:'accepted',is_test:true},{user_id:f.id,friend_id:me,status:'accepted',is_test:true}]));
   const mk = (u,min,dlat,dlng,place,o={}) => ({user_id:u,created_at:new Date(now-min*6e4).toISOString(),lat:pos.lat+dlat,lng:pos.lng+dlng,place,is_test:true,qty_cl:33,...o});
   const rows = [
     mk(fk[0].id,50,.004,.004,'Parc test',{brand:'Pelforth',style:'Brune',rating:4,drunk:1}),
